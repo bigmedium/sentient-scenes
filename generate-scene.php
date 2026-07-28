@@ -235,14 +235,20 @@ try {
         throw new Exception('Failed to initialize CURL', 500);
     }
 
-    // Ensure we encode as JSON and decode to validate proper JSON structure
-    // This double-encoding is a defense against JSON injection via user input
-    $jsonData = json_encode([
+    // Build the request payload. The GPT-5 family only supports the default
+    // temperature (1), so omit the parameter for those models to avoid a 400.
+    $payload = [
         'model' => $config['openai_model'],
         'messages' => $messages,
-        'temperature' => $config['temperature'],
         'response_format' => ['type' => 'json_object']
-    ]);
+    ];
+    if (stripos($config['openai_model'], 'gpt-5') === false) {
+        $payload['temperature'] = $config['temperature'];
+    }
+
+    // Encode as JSON; this validates structure and guards against JSON
+    // injection via user input.
+    $jsonData = json_encode($payload);
     
     // Verify the JSON encoding was successful
     if ($jsonData === false) {
@@ -274,7 +280,14 @@ try {
     curl_close($ch);
 
     if ($httpCode !== 200) {
-        throw new Exception('API returned error code: ' . $httpCode, 502);
+        // Log the real upstream status and body for diagnosis (never exposed to the client)
+        error_log('OpenAI API error: HTTP ' . $httpCode . ' — ' . substr((string)$response, 0, 1000));
+
+        // Pass 429 (rate limit / quota) through so the client can back off.
+        // Auth, model, and bad-request failures are our own misconfiguration,
+        // so they surface as 502 Bad Gateway rather than leaking upstream detail.
+        $clientStatus = ($httpCode === 429) ? 429 : 502;
+        throw new Exception('API returned error code: ' . $httpCode, $clientStatus);
     }
 
     // Parse OpenAI response
@@ -344,19 +357,34 @@ try {
     echo json_encode($sceneData);
 
 } catch (Exception $e) {
-    // Get status code from exception or default to 500
+    // Get status code from exception; guard against non-HTTP codes
     $statusCode = $e->getCode() ?: 500;
+    if ($statusCode < 400 || $statusCode > 599) {
+        $statusCode = 500;
+    }
     http_response_code($statusCode);
 
-    // Log the error
-    error_log('Scene Generator Error: ' . $e->getMessage());
+    // Log the error (with the resolved status for easier diagnosis)
+    error_log('Scene Generator Error (HTTP ' . $statusCode . '): ' . $e->getMessage());
+
+    // Categorize the response by status. Only genuine input errors (4xx other
+    // than 429) echo the underlying message; system and rate-limit errors stay
+    // generic so upstream details are never leaked to the client.
+    if ($statusCode === 429) {
+        $type = 'rate_limit';
+        $message = 'The scene service is busy or over its usage limit. Please try again later.';
+    } elseif ($statusCode >= 500) {
+        $type = 'system_error';
+        $message = 'An error occurred while generating the scene. Please try again.';
+    } else {
+        $type = 'input_error';
+        $message = $e->getMessage();
+    }
 
     // Return sanitized error response
     echo json_encode([
         'error' => true,
-        'type' => $statusCode >= 500 ? 'system_error' : 'input_error',
-        'message' => $statusCode >= 500 
-            ? 'An error occurred while generating the scene. Please try again.'
-            : $e->getMessage()
+        'type' => $type,
+        'message' => $message
     ]);
 }
