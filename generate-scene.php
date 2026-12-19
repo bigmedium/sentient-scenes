@@ -235,14 +235,24 @@ try {
         throw new Exception('Failed to initialize CURL', 500);
     }
 
-    // Build the request payload. The GPT-5 family only supports the default
-    // temperature (1), so omit the parameter for those models to avoid a 400.
+    // Build the request payload.
     $payload = [
         'model' => $config['openai_model'],
         'messages' => $messages,
         'response_format' => ['type' => 'json_object']
     ];
-    if (stripos($config['openai_model'], 'gpt-5') === false) {
+
+    // Reasoning models (GPT-5, GPT-6 and o-series) only support the default
+    // temperature, so omit it for them to avoid a 400. Older models still get
+    // the configured temperature.
+    $isReasoningModel = (bool) preg_match('/^(gpt-5|gpt-6|o[1-9])/i', $config['openai_model']);
+    if ($isReasoningModel) {
+        // Scenes are short and creative, so the migration guide's advice is to
+        // start with reasoning switched off ('none') for speed and cost.
+        if (!empty($config['reasoning_effort'])) {
+            $payload['reasoning_effort'] = $config['reasoning_effort'];
+        }
+    } elseif (isset($config['temperature'])) {
         $payload['temperature'] = $config['temperature'];
     }
 

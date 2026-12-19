@@ -98,8 +98,9 @@ The `config.php` file contains several settings that control the application's b
 - **API Settings**
   - `openai_api_key`: Your OpenAI API key
   - `openai_api_url`: API endpoint URL
-  - `openai_model`: OpenAI model to use for scene generation
-  - `temperature`: Controls randomness (0.0-1.0)
+  - `openai_model`: OpenAI model to use for scene generation (default `gpt-6-luna`)
+  - `reasoning_effort`: For reasoning models (GPT-5, GPT-6, o-series), how much the model thinks before answering. `none` is fastest and cheapest.
+  - `temperature`: Controls randomness (0.0-1.0). Only sent to older, non-reasoning models; reasoning models use their own default.
 
 - **Pricing Settings**
   - `openai_pricing`: Cost per 1K tokens for input/output for estimating cost per request
